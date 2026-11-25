@@ -50,13 +50,14 @@ public:
     /// Wait for all tasks of the stage to finish
     bool waitForStage(const String & stage_name, std::optional<UInt64> timeout_ms);
 
-    /// Cancels the tasks still tracked, once: they leave `stage_tasks` here. Collects them under the lock and sends the
-    /// requests without it, so that the `checkStatusFunc` threads can exit. It can run on the killed query's own thread, so
-    /// its requests skip the query cancellation check.
+    /// Cancels the tasks still tracked and forgets every task, once, when the query ends: the tasks leave `stage_tasks`
+    /// and `ended_tasks` here. Collects them under the lock and sends the requests without it, so that the
+    /// `checkStatusFunc` threads can exit. It can run on the killed query's own thread, so its requests skip the query
+    /// cancellation check.
     void cancel();
 
-    /// Applies a status of the task: forwards its progress and logs, records its failure, and counts it finished, which wakes
-    /// its stage's waiter. Returns whether the task has ended.
+    /// Applies a status of the task: forwards its progress and logs, records its failure, keeps an ended task for `cancel` to
+    /// forget, and counts it finished, which wakes its stage's waiter. Returns whether the task has ended.
     /// TODO AI made this decision: takes the stage and the task's worker, which the poller has, rather than only the task id.
     bool applyTaskUpdate(const String & stage_name, const RunningTaskInfo & task, DistributedQueryTaskStatus update);
 
@@ -137,6 +138,8 @@ private:
     UnorderedMapWithMemoryTracking<String, WorkerLogCursor> worker_log_cursors TSA_GUARDED_BY(lock);
     /// Set by `cancel`: status polls of one task may overlap from then on, see `handleWorkerLogs`.
     bool cancel_started TSA_GUARDED_BY(lock) = false;
+    /// Tasks whose last status was read; `cancel` forgets them.
+    VectorWithMemoryTracking<RunningTaskInfo> ended_tasks TSA_GUARDED_BY(lock);
     /// Tasks whose failure is recorded, see `recordTaskFailureOnce`.
     UnorderedSetWithMemoryTracking<String> tasks_with_recorded_failure TSA_GUARDED_BY(lock);
     std::atomic<Int64> in_flight_request_count = 0;
